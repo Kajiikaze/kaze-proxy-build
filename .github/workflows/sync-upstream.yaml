@@ -12,11 +12,15 @@ jobs:
   sync:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout target repository
-        uses: actions/checkout@v5
-        with:
-          ref: main
-          persist-credentials: true
+      - name: Checkout target repository (SHA-256)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          git init --object-format=sha256
+          git remote add origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${{ github.repository }}.git"
+          git fetch --depth=1 origin main
+          git checkout -B main FETCH_HEAD
 
       - name: Download and apply upstream Refract source
         run: |
@@ -25,6 +29,10 @@ jobs:
           mkdir -p /tmp/upstream_src
           tar -xzf /tmp/upstream.tar.gz -C /tmp/upstream_src --strip-components=1
 
+          # 剔除上游 .github，避免覆盖本地工作流或触发权限报错
+          rm -rf /tmp/upstream_src/.github
+
+          # 清理旧源码（保留 .git 和你自己的 .github）
           find . -maxdepth 1 ! -name '.' ! -name '.git' ! -name '.github' -exec rm -rf {} +
           cp -R /tmp/upstream_src/. ./
 
@@ -33,7 +41,6 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git branch -M main
           git add -A
           if git diff --staged --quiet; then
             echo "No upstream changes to commit."
