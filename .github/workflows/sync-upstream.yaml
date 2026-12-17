@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 jobs:
   sync:
@@ -22,29 +23,97 @@ jobs:
           git fetch --depth=1 origin main
           git checkout -B main FETCH_HEAD
 
-      - name: Download and apply upstream Refract source
+      - name: Check latest official Release
+        id: check
         run: |
           set -euo pipefail
-          curl -fsSL https://github.com/T-Matrix/Refract/archive/refs/heads/main.tar.gz -o /tmp/upstream.tar.gz
+
+          LATEST_TAG=""
+          if RELEASE_JSON=$(curl -fsSL -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/T-Matrix/Refract/releases/latest" 2>/dev/null); then
+            LATEST_TAG=$(echo "${RELEASE_JSON}" | jq -r '.tag_name // empty')
+          fi
+
+          # GitHub API 遇到共享 IP 限流或异常时，回退解析网页跳转地址中的 tag
+          if [[ -z "${LATEST_TAG}" ]]; then
+            REDIRECT_URL=$(curl -fsSL -o /dev/null -w '%{url_effective}' \
+              "https://github.com/T-Matrix/Refract/releases/latest" || true)
+            REDIRECT_URL="${REDIRECT_URL%/}"
+            if [[ "${REDIRECT_URL}" == */releases/tag/* ]]; then
+              LATEST_TAG="${REDIRECT_URL##*/}"
+            fi
+          fi
+
+          if [[ -z "${LATEST_TAG}" ]]; then
+            echo "Failed to resolve latest official release tag."
+            exit 1
+          fi
+
+          STATE_FILE=".github/refract-release"
+          CURRENT_TAG=""
+          if [[ -f "${STATE_FILE}" ]]; then
+            CURRENT_TAG=$(tr -d '[:space:]' < "${STATE_FILE}")
+          fi
+
+          if [[ "${CURRENT_TAG}" == "${LATEST_TAG}" ]]; then
+            echo "Already synced to ${LATEST_TAG}; skipping sync and build."
+            echo "updated=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "New release detected: ${CURRENT_TAG:-none} -> ${LATEST_TAG}"
+            echo "updated=true" >> "$GITHUB_OUTPUT"
+            echo "tag=${LATEST_TAG}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download and apply release source
+        if: steps.check.outputs.updated == 'true'
+        env:
+          RELEASE_TAG: ${{ steps.check.outputs.tag }}
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/upstream.tar.gz /tmp/upstream_src
+          curl -fsSL "https://github.com/T-Matrix/Refract/archive/refs/tags/${RELEASE_TAG}.tar.gz" -o /tmp/upstream.tar.gz
           mkdir -p /tmp/upstream_src
           tar -xzf /tmp/upstream.tar.gz -C /tmp/upstream_src --strip-components=1
 
-          # 剔除上游 .github，避免覆盖本地工作流或触发权限报错
-          rm -rf /tmp/upstream_src/.github
+          # 移除上游 .github和 README.md，避免覆盖自定义说明文档与本地工作流或触发 workflows 权限报错
+          rm -rf /tmp/upstream_src/.github /tmp/upstream_src/README.md
 
-          # 清理旧源码（保留 .git 和你自己的 .github）
-          find . -maxdepth 1 ! -name '.' ! -name '.git' ! -name '.github' -exec rm -rf {} +
+          # 清理旧源码（保留 .git 和本地 .github和本地 README.md）
+          find . -maxdepth 1 ! -name '.' ! -name '.git' ! -name '.github' ! -name 'README.md' -exec rm -rf {} +
           cp -R /tmp/upstream_src/. ./
 
-      - name: Commit and push changes if any
+          # 记录已同步的正式版 tag，供下次定时检查比对
+          printf '%s\n' "${RELEASE_TAG}" > .github/refract-release
+
+      - name: Commit and push changes
+        id: commit
+        if: steps.check.outputs.updated == 'true'
+        env:
+          RELEASE_TAG: ${{ steps.check.outputs.tag }}
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
           if git diff --staged --quiet; then
-            echo "No upstream changes to commit."
+            echo "No file changes to commit."
+            echo "pushed=false" >> "$GITHUB_OUTPUT"
           else
-            git commit -m "chore: sync upstream Refract main"
+            git commit -m "chore: sync upstream Refract ${RELEASE_TAG}"
             git push origin main
+            echo "pushed=true" >> "$GITHUB_OUTPUT"
           fi
+
+      - name: Trigger GHCR build workflow
+        if: steps.commit.outputs.pushed == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          curl -fsSL -X POST \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer ${GITHUB_TOKEN}" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/${{ github.repository }}/actions/workflows/ghcr.yaml/dispatches" \
+            -d '{"ref":"main"}'
+          echo "Dispatched ghcr.yaml on main."
