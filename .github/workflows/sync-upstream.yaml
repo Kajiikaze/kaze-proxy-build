@@ -15,6 +15,7 @@ jobs:
       - name: Checkout target repository
         uses: actions/checkout@v5
         with:
+          ref: main
           persist-credentials: true
 
       - name: Download and apply upstream Refract source
@@ -24,7 +25,6 @@ jobs:
           mkdir -p /tmp/upstream_src
           tar -xzf /tmp/upstream.tar.gz -C /tmp/upstream_src --strip-components=1
 
-          # 清理旧源码（保留 .git 和 .github）
           find . -maxdepth 1 ! -name '.' ! -name '.git' ! -name '.github' -exec rm -rf {} +
           cp -R /tmp/upstream_src/. ./
 
