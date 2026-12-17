@@ -1,0 +1,40 @@
+name: Sync Upstream Refract
+
+on:
+  schedule:
+    - cron: "0 20 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout target repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Configure git user
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Add upstream remote and fetch
+        run: |
+          git remote add upstream https://github.com/T-Matrix/Refract.git
+          git fetch upstream --prune
+          git fetch upstream "refs/tags/v*:refs/tags/v*"
+
+      - name: Merge upstream main into local main
+        run: |
+          git checkout main
+          git merge upstream/main --no-edit
+
+      - name: Push updated main and v* tags to origin
+        run: |
+          git push origin main
+          git push origin "refs/tags/v*:refs/tags/v*" --force
