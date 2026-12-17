@@ -61,7 +61,7 @@ services:
     image: ghcr.io/kajiikaze/kaze-proxy-build:latest # 或固定为 :v2.0.0
     restart: unless-stopped
     # 其余端口、环境变量与 /data 挂载配置请按需填写
-
+```
 ---
 
 ## 仓库维护提醒
