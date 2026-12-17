@@ -28,19 +28,35 @@ jobs:
       github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v5
-        with:
-          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_branch || github.ref }}
-          fetch-depth: 0
+      - name: Checkout target repository (SHA-256)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REF_VAL: ${{ github.ref }}
+          WR_HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          set -euo pipefail
+          if [[ "${EVENT_NAME}" == "workflow_run" ]]; then
+            TARGET_REF="refs/heads/${WR_HEAD_BRANCH:-main}"
+          else
+            TARGET_REF="${GITHUB_REF_VAL}"
+          fi
+
+          git init --object-format=sha256
+          git remote add origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${{ github.repository }}.git"
+          git fetch --depth=1 origin "${TARGET_REF}"
+          git checkout --detach FETCH_HEAD
+          git fetch --depth=1 --tags --force origin || true
+          echo "TARGET_REF=${TARGET_REF}" >> "$GITHUB_ENV"
 
       - name: Resolve REFRACT_VERSION
         id: ver
         run: |
-          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            VER="${GITHUB_REF#refs/tags/v}"
+          set -euo pipefail
+          if [[ "${TARGET_REF}" == refs/tags/v* ]]; then
+            VER="${TARGET_REF#refs/tags/v}"
           else
-            LATEST_TAG=$(git tag -l 'v*' --sort=-v:refname | head -n 1)
+            LATEST_TAG=$(git tag -l 'v*' --sort=-v:refname | head -n 1 || true)
             SHORT_SHA=$(git rev-parse --short HEAD)
             if [[ -n "${LATEST_TAG}" ]]; then
               VER="${LATEST_TAG#v}-${SHORT_SHA}"
