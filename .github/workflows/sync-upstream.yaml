@@ -13,28 +13,31 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout target repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
-          fetch-depth: 0
           persist-credentials: true
 
-      - name: Configure git user
+      - name: Download and apply upstream Refract source
         run: |
+          set -euo pipefail
+          curl -fsSL https://github.com/T-Matrix/Refract/archive/refs/heads/main.tar.gz -o /tmp/upstream.tar.gz
+          mkdir -p /tmp/upstream_src
+          tar -xzf /tmp/upstream.tar.gz -C /tmp/upstream_src --strip-components=1
+
+          # 清理旧源码（保留 .git 和 .github）
+          find . -maxdepth 1 ! -name '.' ! -name '.git' ! -name '.github' -exec rm -rf {} +
+          cp -R /tmp/upstream_src/. ./
+
+      - name: Commit and push changes if any
+        run: |
+          set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
-      - name: Add upstream remote and fetch
-        run: |
-          git remote add upstream https://github.com/T-Matrix/Refract.git
-          git fetch upstream --prune
-          git fetch upstream "refs/tags/v*:refs/tags/v*"
-
-      - name: Merge upstream main into local main
-        run: |
-          git checkout main
-          git merge upstream/main --no-edit
-
-      - name: Push updated main and v* tags to origin
-        run: |
-          git push origin main
-          git push origin "refs/tags/v*:refs/tags/v*" --force
+          git branch -M main
+          git add -A
+          if git diff --staged --quiet; then
+            echo "No upstream changes to commit."
+          else
+            git commit -m "chore: sync upstream Refract main"
+            git push origin main
+          fi
